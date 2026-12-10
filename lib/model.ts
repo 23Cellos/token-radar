@@ -64,7 +64,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-1';
+export const MODEL_VERSION = 'radar-2';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -95,12 +95,18 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  implied_lo_usd: number;
+  implied_hi_usd: number;
   model: {
     base_multiple: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
     age_days: number | null;
+    curve_intercept: number | null;
+    curve_slope: number | null;
+    curve_peers: number;
+    curve_residual_sd: number | null;
   };
   farm_steps: string[];
 }
@@ -118,6 +124,8 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  implied_lo_usd: number;
+  implied_hi_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
 }
@@ -140,6 +148,7 @@ export interface RadarData {
   floor_usd: number;
   model: ModelConstants;
   model_version: string;
+  size_curve: SizeCurve | null;
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -173,16 +182,70 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
 }
 
 /** The three multipliers and the implied value one protocol gets under `model`. */
-export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): { implied: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
+export interface SizeCurve {
+  intercept: number;
+  slope: number;
+  peer_count: number;
+  residual_sd: number;
+  median_ratio: number;
+  r2: number;
+}
+
+/**
+ * The size curve: what a token is worth at a given TVL, read off the protocols
+ * whose tokens already trade. A robust (Huber) fit of log10(market cap) on
+ * log10(TVL) over the live-token peers, so a few outliers cannot bend the line.
+ * Returns null when fewer than 10 peers carry both figures.
+ */
+export function fitSizeCurve(snapshot: Snapshot): SizeCurve | null {
+  const peers = snapshot.protocols.filter((p) => finite(p.mcap_usd, 0) > 0 && p.tvl_usd > 0);
+  if (peers.length < 10) return null;
+  const xs = peers.map((p) => Math.log10(p.tvl_usd));
+  const ys = peers.map((p) => Math.log10(finite(p.mcap_usd, 0)));
+  const n = xs.length;
+  const mean = (a: number[]): number => a.reduce((s, v) => s + v, 0) / a.length;
+  const mx = mean(xs);
+  const my = mean(ys);
+  let slope = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / xs.reduce((s, x) => s + (x - mx) * (x - mx), 0);
+  let intercept = my - slope * mx;
+  for (let round = 0; round < 3; round++) {
+    const resid = xs.map((x, i) => ys[i] - (intercept + slope * x));
+    const sorted = [...resid].sort((a, b) => a - b);
+    const med = sorted[Math.floor(resid.length / 2)];
+    const absDev = [...resid.map((r) => Math.abs(r - med))].sort((a, b) => a - b);
+    const sigma = 1.4826 * (absDev[Math.floor(resid.length / 2)] || 1e-6);
+    const w = resid.map((r) => Math.min(1, (1.345 * sigma) / Math.max(Math.abs(r), 1e-9)));
+    const sw = w.reduce((s, v) => s + v, 0);
+    const wx = w.reduce((s, wi, i) => s + wi * xs[i], 0) / sw;
+    const wy = w.reduce((s, wi, i) => s + wi * ys[i], 0) / sw;
+    slope = w.reduce((s, wi, i) => s + wi * (xs[i] - wx) * (ys[i] - wy), 0) / w.reduce((s, wi, i) => s + wi * (xs[i] - wx) * (xs[i] - wx), 0);
+    intercept = wy - slope * wx;
+  }
+  const resid = xs.map((x, i) => ys[i] - (intercept + slope * x));
+  const residual_sd = Math.sqrt(resid.reduce((s, r) => s + r * r, 0) / Math.max(n - 2, 1));
+  const ssTot = ys.reduce((s, y) => s + (y - my) * (y - my), 0);
+  const ssRes = resid.reduce((s, r) => s + r * r, 0);
+  const r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0;
+  const ratios = peers.map((p) => finite(p.mcap_usd, 0) / p.tvl_usd).sort((a, b) => a - b);
+  const median_ratio = ratios[Math.floor(ratios.length / 2)];
+  return { intercept, slope, peer_count: n, residual_sd, median_ratio, r2 };
+}
+
+export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants, curve: SizeCurve | null): { implied: number; implied_lo: number; implied_hi: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const base = protocol.tvl_usd * model.base_multiple;
+  const base = curve && protocol.tvl_usd > 0
+    ? Math.pow(10, curve.intercept + curve.slope * Math.log10(protocol.tvl_usd))
+    : protocol.tvl_usd * model.base_multiple;
   const implied = Math.max(1, Math.round(base * growthMult * maturityMult));
-  return { implied, growthPct, growthMult, maturityMult, age };
+  const halfWidth = curve ? 1.28 * curve.residual_sd : Math.log10(2);
+  const implied_lo = Math.max(1, Math.round(implied * Math.pow(10, -halfWidth)));
+  const implied_hi = Math.max(implied_lo + 1, Math.round(implied * Math.pow(10, halfWidth)));
+  return { implied, implied_lo, implied_hi, growthPct, growthMult, maturityMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -213,6 +276,7 @@ export interface BoardSummary {
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
+  const curve = fitSizeCurve(snapshot);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but the
@@ -230,8 +294,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const { implied, growthPct, growthMult, maturityMult, age } = impliedValue(p, snapshot.as_of, model);
-    return { p, implied, growthPct, growthMult, maturityMult, age };
+    const { implied, implied_lo, implied_hi, growthPct, growthMult, maturityMult, age } = impliedValue(p, snapshot.as_of, model, curve);
+    return { p, implied, implied_lo, implied_hi, growthPct, growthMult, maturityMult, age };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -249,8 +313,14 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
+    implied_lo_usd: s.implied_lo,
+    implied_hi_usd: s.implied_hi,
     model: {
       base_multiple: model.base_multiple,
+      curve_intercept: curve ? round4(curve.intercept) : null,
+      curve_slope: curve ? round4(curve.slope) : null,
+      curve_peers: curve ? curve.peer_count : 0,
+      curve_residual_sd: curve ? round4(curve.residual_sd) : null,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
@@ -382,6 +452,8 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    implied_lo_usd: row.implied_lo_usd,
+    implied_hi_usd: row.implied_hi_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
   };
@@ -390,6 +462,7 @@ export function radarRow(row: BoardRow): RadarRow {
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
+  const curve = fitSizeCurve(snapshot);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const radar: RadarData = {
@@ -398,6 +471,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     floor_usd: snapshot.floor_usd,
     model,
     model_version: MODEL_VERSION,
+    size_curve: curve,
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,

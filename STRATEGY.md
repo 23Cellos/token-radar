@@ -1,4 +1,4 @@
-# Strategy: Token Launch Radar
+# Strategy: Token Launch Radar (model radar-2)
 
 ## What the radar does
 
@@ -6,19 +6,33 @@ It reads the sealed DefiLlama snapshot (758 protocols), takes the house watchlis
 (40 protocols at or above the TVL floor that record no token, are not versioned
 copies and are not wrapped, staked, bridged or CEX products), and adds the 160
 pre-token protocols below the floor with the most TVL, for a 200-row board. The 24
-live-token protocols with the most TVL are set aside as the peer set that calibrates
-value: they are shown separately, never ranked as launch candidates.
+live-token protocols with the most market cap are set aside as the peer set that
+calibrates value: they are shown separately, never ranked as launch candidates.
 
-## Implied value (starter model, radar-1)
+## Implied value (radar-2): a peer size curve, not a fixed multiple
 
-For each pre-token protocol the implied launch value is
-TVL x 0.25 x growth multiplier x maturity multiplier, where the growth multiplier
-rises with the protocol's seven-day TVL change (floored at -60%, capped at +120%)
-and the maturity multiplier rises with the days the protocol has run with no token
-(up to 1,095 days). The 0.25 base multiple, the growth weight and the maturity range
-are stated constants in lib/model.ts, not fitted to any protocol's name: no hardcoded
-list of names enters the ranking. Live-token protocols are excluded from the board
-and used only as the peer set.
+The implied launch value of a pre-token protocol is read off a size curve fitted
+to the protocols whose tokens already trade: a robust (Huber) regression of
+log10(market cap) on log10(TVL) over the 128 live-token peers that carry both
+figures. On this snapshot the fit is intercept 2.80, slope 0.55, residual SD 0.91
+dex, R-squared 0.19, peer median market-cap/TVL 0.22. The curve says a token is
+worth roughly TVL to the power 0.55 scaled by the fit, so bigger protocols are
+worth more in absolute terms but less per dollar of TVL than small ones; the flat
+0.25 multiple the starter used is close to the peer median (0.22) but misses that
+size slope.
+
+The curve value is then adjusted exactly as the starter adjusted its multiple:
+a growth multiplier from the protocol's seven-day TVL change (floored at -60%,
+capped at +120%, weight 0.5) and a maturity multiplier from the days the protocol
+has run with no token (0.6 at listing, rising to 1.0 at 1,095 days; 365 days when
+unlisted). No hardcoded list of names enters the ranking: every input is a figure
+from the snapshot.
+
+Each row also carries the 80% range of the peer fit (implied value times 10 to the
+power of plus/minus 1.28 residual SDs). The range is wide on purpose: market
+cap per TVL varies enormously across peers, and the board says so instead of
+pretending to a precision the data cannot support. The dashboard recomputes every
+row from the same function and says whether its number matches board.json.
 
 ## Farm plans
 
