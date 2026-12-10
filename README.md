@@ -3,6 +3,7 @@
 ![make.fun bounty](https://make.fun/badge/token-radar-01.svg)
 ![rank](https://make.fun/badge/token-radar-01/23Cellos/token-radar/rank.svg)
 ![start](https://make.fun/badge/token-radar-01/23Cellos/token-radar/start.svg)
+![reward](https://make.fun/badge/token-radar-01/23Cellos/token-radar/reward.svg)
 
 A token launch radar for the make.fun bounty [Build the best token launch radar](https://make.fun/bounty/token-radar-01).
 
