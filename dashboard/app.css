@@ -46,6 +46,13 @@ a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .shell { max-width: 1320px; margin: 0 auto; padding: var(--step-5) var(--step-6) var(--step-7); }
+#board[aria-busy="true"] { min-height: 70vh; }
+.noscript {
+  max-width: 720px; margin: var(--step-5) auto 0; padding: var(--step-4) var(--step-5);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel);
+}
+.error-panel { margin-top: var(--step-5); padding: var(--step-6); display: grid; gap: var(--step-3); }
+.error-actions { display: flex; flex-wrap: wrap; gap: var(--step-2); }
 .top {
   display: flex; align-items: flex-start; justify-content: space-between; gap: var(--step-5);
   padding-bottom: var(--step-4); border-bottom: 1px solid var(--border);
@@ -82,8 +89,8 @@ th, td { padding: var(--step-3) var(--step-3); border-bottom: 1px solid var(--bo
 th { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 th button { display: inline-flex; align-items: center; gap: var(--step-1); border: 0; background: none; padding: 0; color: inherit; font: inherit; }
 th button:hover { color: var(--ink); }
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--surface); }
+tbody tr.row-open { cursor: pointer; }
+tbody tr.row-open:hover { background: var(--surface); }
 tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .name { display: grid; gap: 2px; }
@@ -96,6 +103,13 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 .implied { display: flex; align-items: center; gap: var(--step-2); }
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.token-cell { display: flex; align-items: center; justify-content: space-between; gap: var(--step-2); }
+.row-action {
+  min-height: 30px; padding: 0 var(--step-2); border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--accent); font-size: 12px; white-space: nowrap;
+}
+.row-action:hover { border-color: var(--accent); }
+tbody tr.row-open:focus-within { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
 .formula { font-family: var(--font-num); font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
@@ -136,4 +150,13 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+@media (prefers-contrast: more) {
+  :root { --muted: #46554d; --border: #a9b8ae; }
+}
+@media (forced-colors: active) {
+  .mark, .status::before { background: CanvasText; }
+  .bar i { background: Highlight; }
+  .tabs button[aria-pressed="true"] { outline: 1px solid ButtonText; }
+  .row-action { border-color: ButtonText; color: ButtonText; }
 }
